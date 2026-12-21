@@ -29,11 +29,10 @@ batérie** (odber zo siete) a **poplatkov, ktoré treba zaplatiť** z portálu *
 7. **Zaráta poplatky** (s DPH): mesačné platby (istič podľa
    sadzby D3 Aktiv, platba za dodávku, poplatok za VB — pomerne pri neúplnom mesiaci) a sieťové
    poplatky za každú odobratú kWh (distribúcia, straty, TPS, TSS, NJF).
-8. **Vyúčtuje kredit ročne**: Flexi je výkup — kredit sú peniaze a čo z neho po ročnom vyúčtovaní
-   zostane, ZSE vyplatí ako preplatok. Výsledok je preto `náklady − kredit` (energia + mesačné
-   platby + sieťové poplatky) bez ohľadu na to, či ZSE kredit započíta len proti silovej
-   elektrine, alebo proti celej faktúre. Od toho závisí len to, **kedy sa kredit minie** — skript
-   vypíše mesiac pre obe možnosti.
+8. **Vyúčtuje kredit ročne**: Flexi je výkup — kredit sa vzájomným peňažným zápočtom na
+   sumarizačnom liste ZSE odpočíta od **celej sumy vyúčtovania** (energia + mesačné platby +
+   sieťové poplatky) a čo zostane, ZSE vyplatí ako preplatok. Výsledok je `náklady − kredit`;
+   skript vypíše aj mesiac, v ktorom sa kredit minul.
 9. Vypíše tabuľky **po pásmach, po mesiacoch** (s priebežným zostatkom kreditu po všetkých
    nákladoch) **a po dňoch**, náklady, kredit, **minuté z batérie** a **SPOLU ZAPLATIŤ**, alebo
    **PREPLATOK (ZSE vyplatí)**. Stĺpce `portal_*_kWh` sú kontrolné súčty z portálu.
@@ -74,11 +73,10 @@ What it does:
 7. **Adds the fees** (VAT included): monthly charges (main breaker under
    the D3 Aktiv distribution rate, supply fee, VB fee — prorated for a partial month) and the grid
    fees on every imported kWh (distribution, losses, TPS, TSS, NJF).
-8. **Settles the credit yearly**: Flexi is a buy-back — the credit is money, and whatever is left
-   after the annual settlement ZSE pays out as an overpayment. The result is therefore
-   `costs − credit` (energy + monthly charges + grid fees), whether ZSE nets the credit against
-   the energy alone or against the whole bill. That choice only changes **when the credit runs
-   out**, so the script prints the month for both.
+8. **Settles the credit yearly**: Flexi is a buy-back — the credit is offset in money against the
+   **whole bill** on the ZSE summary statement (energy + monthly charges + grid fees), and whatever
+   is left ZSE pays out as an overpayment. The result is `costs − credit`; the script also prints
+   the month in which the credit ran out.
 9. Prints **per-band, per-month** (with the running credit balance after all costs) **and per-day**
    tables, the costs, the credit, **the amount drawn from the battery**, and **SPOLU ZAPLATIŤ**
    (total to pay) or **PREPLATOK (ZSE vyplatí)** (overpayment paid out). The `portal_*_kWh`
