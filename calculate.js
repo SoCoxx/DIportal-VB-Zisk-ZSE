@@ -2,7 +2,8 @@
   const CONFIG = {
     from: '2026-07-01',                          // inclusive
     to: new Date().toISOString().slice(0, 10),   // today (last day may be partial)
-    eic: null,                     // pin an OM by EIC; null = auto (prefer SUPPLY)
+    eic: null,                     // OM pre dodávku (EIC); null = automaticky
+    importEic: null,               // OM pre odber (EIC); null = automaticky (iné OM ako dodávka má prednosť)
     exportRole: 'PS_MINUS',                      // Činná dodávka (export to grid) -> kredit
     importRole: 'PS_PLUS',                       // Činná odber (import from grid) -> čerpanie
     prices: { P1: 0.08211, P2: 0.04760, P3: 0.08092, P4: 0.04879 },  // €/kWh za dodávku podľa pásma
@@ -77,10 +78,8 @@
   if (!dps?.length) { console.error('Nepodarilo sa načítať odberné miesta.'); return; }
   console.table(dps.map(d => ({ deliveryPointId: d.deliveryPointId, eic: d.eic, type: d.type, tarif: d.tarifType, interval: d.showIntervalData })));
 
-  let cands = dps.filter(d => d.showIntervalData !== false);
-  if (CONFIG.eic) cands = cands.filter(d => d.eic === CONFIG.eic || d.relatedEic === CONFIG.eic);
-  cands.sort((a, b) => (b.type === 'SUPPLY') - (a.type === 'SUPPLY'));
-  if (!cands.length) { console.error('Žiadne OM nevyhovuje filtru.', CONFIG.eic); return; }
+  const cands = dps.filter(d => d.showIntervalData !== false);
+  if (!cands.length) { console.error('Žiadne OM nemá intervalové dáta.'); return; }
 
   const call = async (dpId, profileRole, from, to) => {
     const r = await fetch('/portal/api/interval-data/getProfileData', {
@@ -100,38 +99,45 @@
     cur = new Date(ce); cur.setDate(cur.getDate() + 1);
   }
 
-  let dp = null;
-  for (const cand of cands) {
-    try {
-      const probe = await call(cand.deliveryPointId, CONFIG.exportRole, chunks[0][0], chunks[0][1]);
-      if (probe?.data?.intervalDataProvided && probe?.data?.profileData?.dailyIntervalData?.length) {
-        dp = cand;
-        console.log(`✔ OM ${cand.eic} (DP ${cand.deliveryPointId}, ${cand.type}), rola ${probe.data.profileData.profileRole}, jednotka ${probe.data.profileData.measuredValueUnit}`);
-        break;
-      }
-      console.log(`– DP ${cand.deliveryPointId} (${cand.eic}): žiadne dáta pre ${CONFIG.exportRole}…`);
-    } catch (e) { console.warn(`DP ${cand.deliveryPointId}:`, e.message); }
-  }
-  if (!dp) { console.error(`Žiadne OM nevrátilo ${CONFIG.exportRole} dáta.`); return; }
+  // Export and import can sit on different OMs (e.g. OMV = výroba, OMS = spotreba), so each role
+  // is looked up on its own: the pinned EIC if set, otherwise the first OM whose first week has values.
+  const hasValues = (data) => (data?.profileData?.dailyIntervalData || [])
+    .some((d) => (d.values || []).some((v) => typeof v.measuredValue === 'number'));
+  const pickDp = async (role, pinEic, prefer) => {
+    const list = pinEic ? cands.filter(d => d.eic === pinEic || d.relatedEic === pinEic) : [...cands];
+    list.sort((a, b) => prefer(b) - prefer(a));
+    for (const cand of list) {
+      try {
+        const probe = await call(cand.deliveryPointId, role, chunks[0][0], chunks[0][1]);
+        if (probe?.data?.intervalDataProvided && hasValues(probe.data)) {
+          console.log(`✔ ${role}: OM ${cand.eic} (DP ${cand.deliveryPointId}, ${cand.type}), jednotka ${probe.data.profileData.measuredValueUnit}`);
+          return cand;
+        }
+        // The portal returns the roles this OM offers (loadProfileRoles) — show them so a wrong name is easy to fix.
+        const roles = Object.entries(probe?.data || {}).filter(([k]) => /role/i.test(k) && k !== 'profileData');
+        console.log(`– ${role}: OM ${cand.eic} (DP ${cand.deliveryPointId}) bez dát. Roly OM:`, roles.length ? Object.fromEntries(roles) : '?');
+      } catch (e) { console.warn(`${role}: DP ${cand.deliveryPointId}:`, e.message); }
+    }
+    return null;
+  };
+  const expDp = await pickDp(CONFIG.exportRole, CONFIG.eic, (d) => d.type === 'SUPPLY');
+  if (!expDp) { console.error(`Žiadne OM nevrátilo ${CONFIG.exportRole} dáta.`); return; }
+  // Import: try the other OMs first — the production OM usually has no import of its own.
+  const impDp = await pickDp(CONFIG.importRole, CONFIG.importEic, (d) => d !== expDp);
+  if (!impDp) console.warn(`Žiadne OM nevrátilo ${CONFIG.importRole} dáta — odber sa ráta ako 0. Nastav CONFIG.importRole/importEic.`);
 
   // Downloads one profile role over the whole period: Map date -> dailyIntervalData entry.
-  const fetchRole = async (role) => {
+  const fetchRole = async (dp, role) => {
     const days = new Map();
-    let first = null;
+    if (!dp) return days;
     for (const [f, t] of chunks) {
       const j = await call(dp.deliveryPointId, role, f, t);
-      first ??= j?.data;
       for (const d of (j?.data?.profileData?.dailyIntervalData || [])) days.set(d.date, d);
-    }
-    if (!days.size) {
-      // The portal returns the roles this OM offers (loadProfileRoles) — show them so a wrong name is easy to fix.
-      const roles = Object.entries(first || {}).filter(([k]) => /role/i.test(k) && k !== 'profileData');
-      console.warn(`Rola ${role} nevrátila žiadne dáta. Dostupné roly podľa portálu:`, roles.length ? Object.fromEntries(roles) : first);
     }
     return days;
   };
-  const expDays = await fetchRole(CONFIG.exportRole);
-  const impDays = await fetchRole(CONFIG.importRole);
+  const expDays = await fetchRole(expDp, CONFIG.exportRole);
+  const impDays = await fetchRole(impDp, CONFIG.importRole);
 
   const agg = { P1:{kwh:0,eur:0}, P2:{kwh:0,eur:0}, P3:{kwh:0,eur:0}, P4:{kwh:0,eur:0} };
   const perDay = new Map(), perMonth = {};
@@ -184,7 +190,7 @@
   }
   const fixed = sum(perMonth, 'fix_EUR'), grid = sum(perMonth, 'siet_EUR');
 
-  console.log(`\n%c=== DODÁVKA (kredit) ${CONFIG.from} → ${CONFIG.to}  (OM ${dp.eic}) ===`, 'font-weight:bold');
+  console.log(`\n%c=== DODÁVKA (kredit) ${CONFIG.from} → ${CONFIG.to}  (OM ${expDp.eic}) ===`, 'font-weight:bold');
   console.table(Object.fromEntries(Object.entries(agg).map(([b, a]) => [names[b], { kWh: f2(a.kwh), 'EUR/kWh': CONFIG.prices[b], EUR: f2(a.eur) }])));
 
   // Annual settlement: credit and consumption are netted over the whole period, so month order
@@ -222,7 +228,7 @@
   console.log(`%cSPOLU ZAPLATIŤ: ${f2(bill)} €`, 'font-size:16px;font-weight:bold;color:#c00');
   if (!F.vbMonth) console.warn('Mesačný poplatok za Virtuálnu batériu (CONFIG.fees.vbMonth) je 0 — doplň ho z faktúry.');
   return {
-    om: dp.eic, exportKwh: f2(expKwh), creditEur: f2(credit), importKwh: f2(impKwh), importEur: f2(cost),
+    om: expDp.eic, importOm: impDp?.eic ?? null, exportKwh: f2(expKwh), creditEur: f2(credit), importKwh: f2(impKwh), importEur: f2(cost),
     spentEur: f2(spent), balanceEur: f2(credit - cost), fixedEur: f2(fixed), gridFeesEur: f2(grid), billEur: f2(bill),
     perMonth, bands: agg,
   };

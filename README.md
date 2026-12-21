@@ -14,7 +14,9 @@ batérie** (odber zo siete) a **poplatkov, ktoré treba zaplatiť** z portálu *
    podľa `CONFIG.eic`).
 4. Po 7-dňových blokoch **stiahne 15-min intervalové dáta** dvoch profilov od `CONFIG.from`
    po dnes (`/api/interval-data/getProfileData`): `PS_MINUS` (Činná dodávka) a `PS_PLUS`
-   (Činná odber). Ak portál odber nevráti, vypíše roly, ktoré OM ponúka.
+   (Činná odber). Každý profil hľadá zvlášť, lebo môžu byť na rôznych OM (napr. OMV = výroba,
+   OMS = spotreba); dá sa pripnúť cez `CONFIG.eic` / `CONFIG.importEic`. Pri OM bez dát vypíše
+   roly, ktoré ponúka.
 5. **Dodávku ocení** po 15-min intervaloch (kWh = kW ÷ 4) podľa pásmovej tarify Flexi — to je kredit:
    - Pracovný deň: Pásmo 1 (00–10 h), Pásmo 2 (10–18 h), Pásmo 3 (18–24 h)
    - Víkend/sviatok: Pásmo 4 (celý deň) — sviatky vrátane pohyblivej Veľkej noci
@@ -46,7 +48,9 @@ What it does:
    matching `CONFIG.eic`).
 4. In 7-day chunks it **fetches 15-min interval data** for two profiles from `CONFIG.from` to
    today (`/api/interval-data/getProfileData`): `PS_MINUS` (grid export) and `PS_PLUS` (grid
-   import). If the portal returns no import data, it prints the roles the meter offers.
+   import). Each profile is looked up on its own, since they can sit on different meters (e.g.
+   OMV = production, OMS = consumption); pin them with `CONFIG.eic` / `CONFIG.importEic`. For a
+   meter without data it prints the roles the meter offers.
 5. **Prices the export** per 15-min slot (kWh = kW ÷ 4) by the Flexi time-of-use band — this is the credit:
    - Weekday: Band 1 (00–10), Band 2 (10–18), Band 3 (18–24)
    - Weekend/holiday: Band 4 (whole day) — holidays include movable Easter dates
