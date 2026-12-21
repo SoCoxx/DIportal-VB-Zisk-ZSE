@@ -6,6 +6,7 @@
     importEic: null,               // OM pre odber (EIC); null = automaticky (iné OM ako dodávka má prednosť)
     exportRole: 'PS_MINUS',                      // Činná dodávka (export to grid) -> kredit
     importRole: 'PS_PLUS',                       // Činná odber (import from grid) -> čerpanie
+    useRegisters: true,            // odber za celé mesiace z odpočtov elektromera (podklad faktúry) namiesto 15-min dát
     prices: { P1: 0.08211, P2: 0.04760, P3: 0.08092, P4: 0.04879 },  // €/kWh za dodávku podľa pásma
     buyPrice: 0.1467,              // €/kWh odberu: DD2 silová elektrina s DPH (0.1233 bez DPH), cenník ZSE od 1.1.2026
 
@@ -168,6 +169,57 @@
   }
 
   const f2 = (x) => +x.toFixed(2);
+
+  // Register readings (odpočty PDS) of the import OM: cumulative kWh, read at each month end. The
+  // bill is based on them (the portal calls interval data informative), so a month they cover in
+  // full uses their import instead of the interval sum; the per-day table stays on interval data.
+  const regCmp = {};
+  if (impDp && CONFIG.useRegisters) {
+    const dayMs = 864e5, at = (d) => new Date(d + 'T12:00:00');
+    const dayBeforeFrom = iso(new Date(at(CONFIG.from) - dayMs));
+    const regFrom = at(CONFIG.from); regFrom.setMonth(regFrom.getMonth() - 2);
+    let rows = null;
+    try {
+      const r = await fetch('/portal/api/register-data/getData', {
+        method: 'POST', headers: hdrs,
+        body: JSON.stringify({ filter: { deliveryPointId: impDp.deliveryPointId, dateFrom: iso(regFrom), dateTo: CONFIG.to }, businessPartnerId, businessRoleId }),
+      });
+      if (r.status === 200) rows = (await r.json())?.data;
+      else console.warn('register-data HTTP', r.status);
+    } catch (e) { console.warn('register-data', e.message); }
+    if (!Array.isArray(rows) || !rows.length) {
+      console.warn('Odpočty sa nepodarilo načítať — odber sa berie len z intervalových dát.');
+    } else {
+      // device -> date -> { t1, vt, nt }; a meter swap starts a new device with its own counters.
+      const devs = new Map();
+      for (const x of rows) {
+        const k = /ODBER_1T$/.test(x.counterId) ? 't1' : /ODBER_VT$/.test(x.counterId) ? 'vt' : /ODBER_NT$/.test(x.counterId) ? 'nt' : null;
+        if (!k || typeof x.settlementState !== 'number') continue;
+        const dev = devs.get(x.deviceSerialNumber) ?? devs.set(x.deviceSerialNumber, new Map()).get(x.deviceSerialNumber);
+        (dev.get(x.settlementDate) ?? dev.set(x.settlementDate, {}).get(x.settlementDate))[k] = x.settlementState;
+      }
+      const regMonths = {};   // month -> { kWh, days covered }
+      for (const dev of devs.values()) {
+        const pts = [...dev.entries()].map(([d, s]) => [d, s.t1 ?? (s.vt ?? 0) + (s.nt ?? 0)]).sort((a, b) => a[0].localeCompare(b[0]));
+        for (let i = 1; i < pts.length; i++) {
+          const [d0, v0] = pts[i - 1], [d1, v1] = pts[i];
+          const mk = d1.slice(0, 7);
+          // Only readings inside from..to, and only intervals that stay within one month.
+          if (d0 < dayBeforeFrom || d1 > CONFIG.to || iso(new Date(at(d0).getTime() + dayMs)).slice(0, 7) !== mk) continue;
+          const g = (regMonths[mk] ??= { kWh: 0, days: 0 });
+          g.kWh += v1 - v0; g.days += Math.round((at(d1) - at(d0)) / dayMs);
+        }
+      }
+      for (const [mk, g] of Object.entries(regMonths)) {
+        const [y, m] = mk.split('-').map(Number);
+        if (g.days !== new Date(y, m, 0).getDate()) continue;   // partial month: keep interval data
+        const v = mon(mk + '-01');
+        regCmp[mk] = { 'odber interval kWh': f2(v.imp_kWh), 'odber odpočet kWh': f2(g.kWh), 'rozdiel kWh': f2(g.kWh - v.imp_kWh) };
+        v.imp_kWh = g.kWh; v.odber_EUR = g.kWh * CONFIG.buyPrice; v.zdroj = 'odpočet';
+      }
+    }
+  }
+
   const names = { P1:'Pásmo 1 (00–10 prac.deň)', P2:'Pásmo 2 (10–18 prac.deň)', P3:'Pásmo 3 (18–24 prac.deň)', P4:'Pásmo 4 (víkend/sviatok)' };
   const sum = (o, k) => Object.values(o).reduce((s, a) => s + a[k], 0);
   const expKwh = sum(agg, 'kwh'), credit = sum(agg, 'eur');
@@ -200,13 +252,17 @@
   console.table(Object.fromEntries(Object.keys(perMonth).sort().map((k) => {
     const v = perMonth[k];
     run += v.kredit_EUR - v.odber_EUR;
-    return [k, { 'dodávka kWh': f2(v.exp_kWh), 'kredit €': f2(v.kredit_EUR), 'odber kWh': f2(v.imp_kWh), 'odber €': f2(v.odber_EUR), 'priebežne €': f2(run),
+    return [k, { 'dodávka kWh': f2(v.exp_kWh), 'kredit €': f2(v.kredit_EUR), 'odber kWh': f2(v.imp_kWh), 'zdroj odberu': v.zdroj ?? 'interval', 'odber €': f2(v.odber_EUR), 'priebežne €': f2(run),
       'mesačné platby €': f2(v.fix_EUR), 'sieťové za kWh €': f2(v.siet_EUR) }];
   })));
   console.table([...perDay.values()].sort((a, b) => a.date.localeCompare(b.date)).map((r) => ({
     ...r, exp_kWh: f2(r.exp_kWh), kredit_EUR: +r.kredit_EUR.toFixed(3), imp_kWh: f2(r.imp_kWh), odber_EUR: +r.odber_EUR.toFixed(3),
   })));
   if (missing) console.warn(`${missing} 15-min slotov nemalo hodnotu — posledný deň býva neúplný.`);
+  if (Object.keys(regCmp).length) {
+    console.log('\n%c=== ODBER: 15-min dáta vs. odpočty elektromera (do výpočtu idú odpočty) ===', 'font-weight:bold');
+    console.table(regCmp);
+  }
 
   const spent = Math.min(credit, cost);
   console.log(`%cKREDIT (dodávka):  ${f2(expKwh)} kWh  =>  ${f2(credit)} €`, 'font-size:14px;font-weight:bold;color:#0a0');
