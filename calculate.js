@@ -178,15 +178,25 @@
     const dayMs = 864e5, at = (d) => new Date(d + 'T12:00:00');
     const dayBeforeFrom = iso(new Date(at(CONFIG.from) - dayMs));
     const regFrom = at(CONFIG.from); regFrom.setMonth(regFrom.getMonth() - 2);
+    // getData needs the meter's serial and equipment number, so list the meters first and read
+    // each one that was installed during the period (a meter swap leaves two).
+    const regPost = async (path, filter) => {
+      const r = await fetch('/portal/api/register-data/' + path, {
+        method: 'POST', headers: hdrs, body: JSON.stringify({ filter, businessPartnerId, businessRoleId }),
+      });
+      if (r.status !== 200) throw new Error(`${path} HTTP ${r.status}`);
+      return (await r.json())?.data;
+    };
     let rows = null;
     try {
-      const r = await fetch('/portal/api/register-data/getData', {
-        method: 'POST', headers: hdrs,
-        body: JSON.stringify({ filter: { deliveryPointId: impDp.deliveryPointId, dateFrom: iso(regFrom), dateTo: CONFIG.to }, businessPartnerId, businessRoleId }),
-      });
-      if (r.status === 200) rows = (await r.json())?.data;
-      else console.warn('register-data HTTP', r.status);
-    } catch (e) { console.warn('register-data', e.message); }
+      const range = { deliveryPointId: impDp.deliveryPointId, dateFrom: iso(regFrom), dateTo: CONFIG.to };
+      const devices = (await regPost('getDevicesForDeliveryPoint', range) || [])
+        .filter((d) => d.dateFrom <= range.dateTo && d.dateTo >= range.dateFrom);
+      rows = [];
+      for (const d of devices) {
+        rows.push(...(await regPost('getData', { ...range, deviceSerialNumber: d.serialNumber, deviceEquipmentNumber: d.equipmentNumber }) || []));
+      }
+    } catch (e) { console.warn('Odpočty:', e.message); }
     if (!Array.isArray(rows) || !rows.length) {
       console.warn('Odpočty sa nepodarilo načítať — odber sa berie len z intervalových dát.');
     } else {
