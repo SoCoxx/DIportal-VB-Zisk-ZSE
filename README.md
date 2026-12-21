@@ -22,7 +22,8 @@ batérie** (odber zo siete) a **poplatkov, ktoré treba zaplatiť** z portálu *
    - Víkend/sviatok: Pásmo 4 (celý deň) — sviatky vrátane pohyblivej Veľkej noci
 6. **Odber ocení** jednou cenou silovej elektriny (`buyPrice`, sadzba DD2 je jednopásmová).
    Kredit sa vyúčtováva **ročne**, takže z batérie sa minie `min(kredit, odber v €)` za celé obdobie.
-   Odber za celé mesiace berie z **odpočtov elektromera** (`/api/register-data/getData`, register
+   Odber za celé mesiace berie z **odpočtov elektromera** (`/api/register-data/getDevicesForDeliveryPoint` → `getData`
+   pre každý elektromer v období, register
    `CINNY_ODBER_1T`, resp. VT + NT), ktoré sú podkladom faktúry; 15-min dáta portál označuje ako
    informatívne. Vypíše aj porovnanie oboch zdrojov po mesiacoch. Neúplný mesiac (aktuálny) ide
    z 15-min dát. Vypnúť sa to dá cez `CONFIG.useRegisters: false`.
@@ -62,7 +63,8 @@ What it does:
    The credit is settled **yearly**, so the amount drawn from the battery is
    `min(credit, import in €)` over the whole period.
    For whole months the import comes from the **meter register readings**
-   (`/api/register-data/getData`, register `CINNY_ODBER_1T`, or VT + NT), which the bill is based
+   (`/api/register-data/getDevicesForDeliveryPoint` → `getData` for every
+   meter in the period, register `CINNY_ODBER_1T`, or VT + NT), which the bill is based
    on; the portal calls the 15-min data informative. A per-month comparison of both sources is
    printed. A partial (current) month uses the 15-min data. Turn it off with
    `CONFIG.useRegisters: false`.
