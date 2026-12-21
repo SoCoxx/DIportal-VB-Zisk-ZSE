@@ -22,11 +22,11 @@ batérie** (odber zo siete) a **poplatkov, ktoré treba zaplatiť** z portálu *
    - Víkend/sviatok: Pásmo 4 (celý deň) — sviatky vrátane pohyblivej Veľkej noci
 6. **Odber ocení** jednou cenou silovej elektriny (`buyPrice`, sadzba DD2 je jednopásmová).
    Kredit sa vyúčtováva **ročne**, takže z batérie sa minie `min(kredit, odber v €)` za celé obdobie.
-   Odber za celé mesiace berie z **odpočtov elektromera** (`/api/register-data/getDevicesForDeliveryPoint` → `getData`
-   pre každý elektromer v období, register
-   `CINNY_ODBER_1T`, resp. VT + NT), ktoré sú podkladom faktúry; 15-min dáta portál označuje ako
-   informatívne. Vypíše aj porovnanie oboch zdrojov po mesiacoch. Neúplný mesiac (aktuálny) ide
-   z 15-min dát. Vypnúť sa to dá cez `CONFIG.useRegisters: false`.
+   Odber za celé mesiace berie z **odpočtov elektromera** (`/api/register-data/getDevicesForDeliveryPoint`
+   → `getData` pre každý elektromer v období, register `CINNY_ODBER_1T`, resp. VT + NT) — sú už
+   zrátané po mesiacoch, takže stačí pár volaní. 15-min dáta odberu sťahuje len za dni bez
+   odpočtu (aktuálny mesiac). Dodávka ide vždy z 15-min dát, lebo register nerozlíši pásma P1–P4.
+   Ak odpočty zlyhajú, alebo pri `CONFIG.useRegisters: false`, ide aj odber z 15-min dát.
 7. **Zaráta poplatky, ktoré sa z batérie neodrátavajú** (s DPH): mesačné platby (istič podľa
    sadzby D3 Aktiv, platba za dodávku, poplatok za VB — pomerne pri neúplnom mesiaci) a sieťové
    poplatky za každú odobratú kWh (distribúcia, straty, TPS, TSS, NJF).
@@ -63,11 +63,11 @@ What it does:
    The credit is settled **yearly**, so the amount drawn from the battery is
    `min(credit, import in €)` over the whole period.
    For whole months the import comes from the **meter register readings**
-   (`/api/register-data/getDevicesForDeliveryPoint` → `getData` for every
-   meter in the period, register `CINNY_ODBER_1T`, or VT + NT), which the bill is based
-   on; the portal calls the 15-min data informative. A per-month comparison of both sources is
-   printed. A partial (current) month uses the 15-min data. Turn it off with
-   `CONFIG.useRegisters: false`.
+   (`/api/register-data/getDevicesForDeliveryPoint` → `getData` for every meter in the period,
+   register `CINNY_ODBER_1T`, or VT + NT) — already summed per month, so a few requests suffice.
+   Interval import data is fetched only for the days no reading covers (the current month). The
+   export always uses interval data, since a register cannot tell the P1–P4 bands apart. If the
+   readings fail, or with `CONFIG.useRegisters: false`, the import uses interval data too.
 7. **Adds the fees the battery does not cover** (VAT included): monthly charges (main breaker under
    the D3 Aktiv distribution rate, supply fee, VB fee — prorated for a partial month) and the grid
    fees on every imported kWh (distribution, losses, TPS, TSS, NJF).
