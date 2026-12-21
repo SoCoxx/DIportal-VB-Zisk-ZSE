@@ -21,17 +21,22 @@ batérie** (odber zo siete) a **poplatkov, ktoré treba zaplatiť** z portálu *
    - Pracovný deň: Pásmo 1 (00–10 h), Pásmo 2 (10–18 h), Pásmo 3 (18–24 h)
    - Víkend/sviatok: Pásmo 4 (celý deň) — sviatky vrátane pohyblivej Veľkej noci
 6. **Odber ocení** jednou cenou silovej elektriny (`buyPrice`, sadzba DD2 je jednopásmová).
-   Kredit sa vyúčtováva **ročne**, takže z batérie sa minie `min(kredit, odber v €)` za celé obdobie.
    Odber za celé mesiace berie z **odpočtov elektromera** (`/api/register-data/getDevicesForDeliveryPoint`
    → `getData` pre každý elektromer v období, register `CINNY_ODBER_1T`, resp. VT + NT) — sú už
    zrátané po mesiacoch, takže stačí pár volaní. 15-min dáta odberu sťahuje len za dni bez
    odpočtu (aktuálny mesiac). Dodávka ide vždy z 15-min dát, lebo register nerozlíši pásma P1–P4.
    Ak odpočty zlyhajú, alebo pri `CONFIG.useRegisters: false`, ide aj odber z 15-min dát.
-7. **Zaráta poplatky, ktoré sa z batérie neodrátavajú** (s DPH): mesačné platby (istič podľa
+7. **Zaráta poplatky** (s DPH): mesačné platby (istič podľa
    sadzby D3 Aktiv, platba za dodávku, poplatok za VB — pomerne pri neúplnom mesiaci) a sieťové
    poplatky za každú odobratú kWh (distribúcia, straty, TPS, TSS, NJF).
-8. Vypíše tabuľky **po pásmach, po mesiacoch a po dňoch**, kredit, odber, **minuté z batérie**,
-   zostatok alebo doplatok a **SPOLU ZAPLATIŤ**. Stĺpce `portal_*_kWh` sú kontrolné súčty z portálu.
+8. **Vyúčtuje kredit ročne**: Flexi je výkup — kredit sú peniaze a čo z neho po ročnom vyúčtovaní
+   zostane, ZSE vyplatí ako preplatok. Výsledok je preto `náklady − kredit` (energia + mesačné
+   platby + sieťové poplatky) bez ohľadu na to, či ZSE kredit započíta len proti silovej
+   elektrine, alebo proti celej faktúre. Od toho závisí len to, **kedy sa kredit minie** — skript
+   vypíše mesiac pre obe možnosti.
+9. Vypíše tabuľky **po pásmach, po mesiacoch** (s priebežným zostatkom kreditu po všetkých
+   nákladoch) **a po dňoch**, náklady, kredit, **minuté z batérie** a **SPOLU ZAPLATIŤ**, alebo
+   **PREPLATOK (ZSE vyplatí)**. Stĺpce `portal_*_kWh` sú kontrolné súčty z portálu.
 
 Nastavenie hore v `CONFIG`: dátum od (`from` — začiatok fakturačného roka), OM (`eic`, `null` =
 automaticky), ceny dodávky (`prices`), cena odberu (`buyPrice`), istič (`breakerA`, `phases`),
@@ -60,20 +65,24 @@ What it does:
    - Weekday: Band 1 (00–10), Band 2 (10–18), Band 3 (18–24)
    - Weekend/holiday: Band 4 (whole day) — holidays include movable Easter dates
 6. **Prices the import** at a single supply price (`buyPrice`; the DD2 rate is single-band).
-   The credit is settled **yearly**, so the amount drawn from the battery is
-   `min(credit, import in €)` over the whole period.
    For whole months the import comes from the **meter register readings**
    (`/api/register-data/getDevicesForDeliveryPoint` → `getData` for every meter in the period,
    register `CINNY_ODBER_1T`, or VT + NT) — already summed per month, so a few requests suffice.
    Interval import data is fetched only for the days no reading covers (the current month). The
    export always uses interval data, since a register cannot tell the P1–P4 bands apart. If the
    readings fail, or with `CONFIG.useRegisters: false`, the import uses interval data too.
-7. **Adds the fees the battery does not cover** (VAT included): monthly charges (main breaker under
+7. **Adds the fees** (VAT included): monthly charges (main breaker under
    the D3 Aktiv distribution rate, supply fee, VB fee — prorated for a partial month) and the grid
    fees on every imported kWh (distribution, losses, TPS, TSS, NJF).
-8. Prints **per-band, per-month and per-day** tables, the credit, the import, **the amount drawn from
-   the battery**, the remaining credit or top-up, and **SPOLU ZAPLATIŤ** (total to pay). The
-   `portal_*_kWh` columns are the portal's own daily totals, used as a cross-check.
+8. **Settles the credit yearly**: Flexi is a buy-back — the credit is money, and whatever is left
+   after the annual settlement ZSE pays out as an overpayment. The result is therefore
+   `costs − credit` (energy + monthly charges + grid fees), whether ZSE nets the credit against
+   the energy alone or against the whole bill. That choice only changes **when the credit runs
+   out**, so the script prints the month for both.
+9. Prints **per-band, per-month** (with the running credit balance after all costs) **and per-day**
+   tables, the costs, the credit, **the amount drawn from the battery**, and **SPOLU ZAPLATIŤ**
+   (total to pay) or **PREPLATOK (ZSE vyplatí)** (overpayment paid out). The `portal_*_kWh`
+   columns are the portal's own daily totals, used as a cross-check.
 
 Config at the top (`CONFIG`): start date (`from` — start of the billing year), meter (`eic`,
 `null` = auto), export prices (`prices`), import price (`buyPrice`), main breaker (`breakerA`,

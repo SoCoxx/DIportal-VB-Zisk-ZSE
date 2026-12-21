@@ -252,7 +252,7 @@
   const expKwh = sum(agg, 'kwh'), credit = sum(agg, 'eur');
   const impKwh = sum(perMonth, 'imp_kWh'), cost = sum(perMonth, 'odber_EUR');
 
-  // Fees the battery credit does not cover. Monthly ones are prorated by the days of the month
+  // Fees on top of the energy price. Monthly ones are prorated by the days of the month
   // that fall inside from..to, so a partial first/last month is not charged in full.
   const F = CONFIG.fees, vatK = 1 + CONFIG.vat;
   const fixedPerMonth = (F.perAMonth * CONFIG.breakerA * (CONFIG.phases === 3 ? 3 : 1) + F.perOMMonth + F.vbMonth) * vatK;
@@ -272,43 +272,44 @@
   console.log(`\n%c=== DODÁVKA (kredit) ${CONFIG.from} → ${CONFIG.to}  (OM ${expDp.eic}) ===`, 'font-weight:bold');
   console.table(Object.fromEntries(Object.entries(agg).map(([b, a]) => [names[b], { kWh: f2(a.kwh), 'EUR/kWh': CONFIG.prices[b], EUR: f2(a.eur) }])));
 
-  // Annual settlement: credit and consumption are netted over the whole period, so month order
-  // does not matter for the final figure. The running balance is only informative.
+  // Flexi is a buy-back: whatever credit is left after the annual settlement is paid out, so the
+  // amount to pay is the same whether ZSE nets the credit against the energy alone or against the
+  // whole bill. The two only differ in when the credit runs out, so both months are shown.
   console.log(`\n%c=== PO MESIACOCH (odber oceňovaný ${CONFIG.buyPrice} €/kWh) ===`, 'font-weight:bold');
-  let run = 0;
+  let run = 0, runE = 0, emptyIn = null, emptyInE = null;
   console.table(Object.fromEntries(Object.keys(perMonth).sort().map((k) => {
     const v = perMonth[k];
-    run += v.kredit_EUR - v.odber_EUR;
-    return [k, { 'dodávka kWh': f2(v.exp_kWh), 'kredit €': f2(v.kredit_EUR), 'odber kWh': f2(v.imp_kWh), 'zdroj odberu': v.zdroj ?? 'interval', 'odber €': f2(v.odber_EUR), 'priebežne €': f2(run),
-      'mesačné platby €': f2(v.fix_EUR), 'sieťové za kWh €': f2(v.siet_EUR) }];
+    run += v.kredit_EUR - v.odber_EUR - v.fix_EUR - v.siet_EUR;
+    runE += v.kredit_EUR - v.odber_EUR;
+    emptyIn = run < 0 ? emptyIn ?? k : null;
+    emptyInE = runE < 0 ? emptyInE ?? k : null;
+    return [k, { 'dodávka kWh': f2(v.exp_kWh), 'kredit €': f2(v.kredit_EUR), 'odber kWh': f2(v.imp_kWh), 'zdroj odberu': v.zdroj ?? 'interval', 'odber €': f2(v.odber_EUR),
+      'mesačné platby €': f2(v.fix_EUR), 'sieťové za kWh €': f2(v.siet_EUR), 'zostatok kreditu €': f2(run) }];
   })));
   console.table([...perDay.values()].sort((a, b) => a.date.localeCompare(b.date)).map((r) => ({
     ...r, exp_kWh: f2(r.exp_kWh), kredit_EUR: +r.kredit_EUR.toFixed(3), imp_kWh: f2(r.imp_kWh), odber_EUR: +r.odber_EUR.toFixed(3),
   })));
   if (missing) console.warn(`${missing} 15-min slotov nemalo hodnotu — posledný deň býva neúplný.`);
 
-  const spent = Math.min(credit, cost);
+  const costs = cost + fixed + grid, net = costs - credit, spent = Math.min(credit, costs);
   console.log(`%cKREDIT (dodávka):  ${f2(expKwh)} kWh  =>  ${f2(credit)} €`, 'font-size:14px;font-weight:bold;color:#0a0');
-  console.log(`%cODBER zo siete:    ${f2(impKwh)} kWh  =>  ${f2(cost)} €`, 'font-size:14px;font-weight:bold;color:#a60');
-  console.log(`%cMINUTÉ Z BATÉRIE:  ${f2(spent)} €`, 'font-size:16px;font-weight:bold');
-  if (credit >= cost) console.log(`%cZOSTATOK KREDITU:  ${f2(credit - spent)} €`, 'font-size:14px;color:#0a0');
-  else console.log(`%cODBER NAD KREDIT (doplatok za silovú elektrinu): ${f2(cost - spent)} €`, 'font-size:14px;color:#c00');
-
-  // What actually has to be paid, s DPH: the battery covers only the supply price of the energy.
-  const topUp = Math.max(0, cost - credit);
-  const bill = fixed + grid + topUp;
-  console.log(`\n%c=== NA ZAPLATENIE (s DPH ${CONFIG.vat * 100} %) ===`, 'font-weight:bold');
+  console.log(`\n%c=== NÁKLADY (s DPH ${CONFIG.vat * 100} %) ===`, 'font-weight:bold');
   console.table({
+    [`Silová elektrina (${f2(impKwh)} kWh × ${CONFIG.buyPrice} €/kWh)`]: { '€': f2(cost) },
     [`Mesačné platby (istič ${CONFIG.phases}×${CONFIG.breakerA} A, dodávka, VB)`]: { '€': f2(fixed) },
     [`Sieťové poplatky za odber (${gridPerKwh.toFixed(5)} €/kWh × ${f2(impKwh)} kWh)`]: { '€': f2(grid) },
-    'Silová elektrina nad kredit': { '€': f2(topUp) },
-    'SPOLU': { '€': f2(bill) },
+    'SPOLU NÁKLADY': { '€': f2(costs) },
+    'Kredit z VB': { '€': f2(-credit) },
   });
-  console.log(`%cSPOLU ZAPLATIŤ: ${f2(bill)} €`, 'font-size:16px;font-weight:bold;color:#c00');
+  console.log(`%cMINUTÉ Z BATÉRIE:  ${f2(spent)} €`, 'font-size:16px;font-weight:bold');
+  if (emptyIn || emptyInE) console.log(`%cKredit sa minul — ak sa strháva celá faktúra: ${emptyIn ?? 'nie'}; ak len silová elektrina: ${emptyInE ?? 'nie'}.`, 'font-size:14px;color:#a60');
+  if (net > 0) console.log(`%cSPOLU ZAPLATIŤ: ${f2(net)} €`, 'font-size:16px;font-weight:bold;color:#c00');
+  else console.log(`%cPREPLATOK (ZSE vyplatí): ${f2(-net)} €`, 'font-size:16px;font-weight:bold;color:#0a0');
   if (!F.vbMonth) console.warn('Mesačný poplatok za Virtuálnu batériu (CONFIG.fees.vbMonth) je 0 — doplň ho z faktúry.');
   return {
     om: expDp.eic, importOm: impDp?.eic ?? null, exportKwh: f2(expKwh), creditEur: f2(credit), importKwh: f2(impKwh), importEur: f2(cost),
-    spentEur: f2(spent), balanceEur: f2(credit - cost), fixedEur: f2(fixed), gridFeesEur: f2(grid), billEur: f2(bill),
+    fixedEur: f2(fixed), gridFeesEur: f2(grid), costsEur: f2(costs), spentEur: f2(spent), creditEmptyIn: emptyIn, creditEmptyInEnergyOnly: emptyInE,
+    billEur: f2(Math.max(0, net)), refundEur: f2(Math.max(0, -net)),
     perMonth, bands: agg,
   };
 })();
