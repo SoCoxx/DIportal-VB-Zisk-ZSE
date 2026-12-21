@@ -2,8 +2,8 @@
 
 ## 🇸🇰 Slovensky
 
-Skript na výpočet **výnosu z prebytkov FVE** (dodávka do siete) z portálu
-**diportal.sk**. Vloží sa do konzoly prehliadača (F12) na prihlásenej stránke
+Skript na výpočet **výnosu z prebytkov FVE** (dodávka do siete), **čerpania z virtuálnej
+batérie** (odber zo siete) a **poplatkov, ktoré treba zaplatiť** z portálu **diportal.sk**. Vloží sa do konzoly prehliadača (F12) na prihlásenej stránke
 `https://www.diportal.sk/portal/` pre Virtuálnu batériu Flexi od ZSE.
 
 Čo robí:
@@ -12,21 +12,30 @@ Skript na výpočet **výnosu z prebytkov FVE** (dodávka do siete) z portálu
 3. **Načíta odberné miesta** (`/api/delivery-points-list/loadDeliveryPoints`) —
    nič nie je natvrdo, OM sa vyberie automaticky (uprednostní typ SUPPLY, alebo
    podľa `CONFIG.eic`).
-4. Po 7-dňových blokoch **stiahne 15-min intervalové dáta** profilu `PS_MINUS`
-   (Činná dodávka) od `CONFIG.from` po dnes (`/api/interval-data/getProfileData`).
-5. **Ocení** každý 15-min interval (kWh = kW ÷ 4) podľa pásmovej tarify:
+4. Po 7-dňových blokoch **stiahne 15-min intervalové dáta** dvoch profilov od `CONFIG.from`
+   po dnes (`/api/interval-data/getProfileData`): `PS_MINUS` (Činná dodávka) a `PS_PLUS`
+   (Činná odber). Ak portál odber nevráti, vypíše roly, ktoré OM ponúka.
+5. **Dodávku ocení** po 15-min intervaloch (kWh = kW ÷ 4) podľa pásmovej tarify Flexi — to je kredit:
    - Pracovný deň: Pásmo 1 (00–10 h), Pásmo 2 (10–18 h), Pásmo 3 (18–24 h)
    - Víkend/sviatok: Pásmo 4 (celý deň) — sviatky vrátane pohyblivej Veľkej noci
-6. Vypíše tabuľky **po pásmach, po mesiacoch a po dňoch** + celkovú sumu v € (SPOLU).
-   Stĺpec `portal_kWh` je kontrolný súčet z portálu.
+6. **Odber ocení** jednou cenou silovej elektriny (`buyPrice`, sadzba DD2 je jednopásmová).
+   Kredit sa vyúčtováva **ročne**, takže z batérie sa minie `min(kredit, odber v €)` za celé obdobie.
+7. **Zaráta poplatky, ktoré sa z batérie neodrátavajú** (s DPH): mesačné platby (istič podľa
+   sadzby D3 Aktiv, platba za dodávku, poplatok za VB — pomerne pri neúplnom mesiaci) a sieťové
+   poplatky za každú odobratú kWh (distribúcia, straty, TPS, TSS, NJF).
+8. Vypíše tabuľky **po pásmach, po mesiacoch a po dňoch**, kredit, odber, **minuté z batérie**,
+   zostatok alebo doplatok a **SPOLU ZAPLATIŤ**. Stĺpce `portal_*_kWh` sú kontrolné súčty z portálu.
 
-Nastavenie hore v `CONFIG`: dátum od (`from`), OM (`eic`, `null` = automaticky),
-ceny za kWh (`prices`).
+Nastavenie hore v `CONFIG`: dátum od (`from` — začiatok fakturačného roka), OM (`eic`, `null` =
+automaticky), ceny dodávky (`prices`), cena odberu (`buyPrice`), istič (`breakerA`, `phases`),
+poplatky bez DPH (`fees`, vrátane `vbMonth` — mesačný poplatok za VB, doplň z faktúry) a DPH (`vat`).
+Predvolené ceny sú z cenníkov ZSE (dodávka, od 1. 1. 2026) a ZSE Distribúcia (od 1. 7. 2026);
+pri zmene cenníka ich treba prepísať.
 
 ## 🇬🇧 English
 
-Script that computes **PV surplus (grid feed-in) revenue** from the Slovak
-**diportal.sk** portal. Paste it into the browser console (F12) while logged in
+Script that computes **PV surplus (grid feed-in) revenue**, **what was drawn from the virtual
+battery** (grid import) and **the fees still to be paid**, from the Slovak **diportal.sk** portal. Paste it into the browser console (F12) while logged in
 at `https://www.diportal.sk/portal/` for Virtual battery Flexi by ZSE.
 
 What it does:
@@ -35,13 +44,24 @@ What it does:
 3. **Loads the delivery points** (`/api/delivery-points-list/loadDeliveryPoints`) —
    nothing is hardcoded; it auto-selects the meter (prefers SUPPLY type, or the one
    matching `CONFIG.eic`).
-4. In 7-day chunks it **fetches 15-min interval data** for the `PS_MINUS` profile
-   (grid export) from `CONFIG.from` to today (`/api/interval-data/getProfileData`).
-5. **Prices** each 15-min slot (kWh = kW ÷ 4) by time-of-use band:
+4. In 7-day chunks it **fetches 15-min interval data** for two profiles from `CONFIG.from` to
+   today (`/api/interval-data/getProfileData`): `PS_MINUS` (grid export) and `PS_PLUS` (grid
+   import). If the portal returns no import data, it prints the roles the meter offers.
+5. **Prices the export** per 15-min slot (kWh = kW ÷ 4) by the Flexi time-of-use band — this is the credit:
    - Weekday: Band 1 (00–10), Band 2 (10–18), Band 3 (18–24)
    - Weekend/holiday: Band 4 (whole day) — holidays include movable Easter dates
-6. Prints **per-band, per-month and per-day** tables plus the total € (SPOLU).
-   The `portal_kWh` column is the portal's own daily total, used as a cross-check.
+6. **Prices the import** at a single supply price (`buyPrice`; the DD2 rate is single-band).
+   The credit is settled **yearly**, so the amount drawn from the battery is
+   `min(credit, import in €)` over the whole period.
+7. **Adds the fees the battery does not cover** (VAT included): monthly charges (main breaker under
+   the D3 Aktiv distribution rate, supply fee, VB fee — prorated for a partial month) and the grid
+   fees on every imported kWh (distribution, losses, TPS, TSS, NJF).
+8. Prints **per-band, per-month and per-day** tables, the credit, the import, **the amount drawn from
+   the battery**, the remaining credit or top-up, and **SPOLU ZAPLATIŤ** (total to pay). The
+   `portal_*_kWh` columns are the portal's own daily totals, used as a cross-check.
 
-Config at the top (`CONFIG`): start date (`from`), meter (`eic`, `null` = auto),
-per-kWh prices (`prices`).
+Config at the top (`CONFIG`): start date (`from` — start of the billing year), meter (`eic`,
+`null` = auto), export prices (`prices`), import price (`buyPrice`), main breaker (`breakerA`,
+`phases`), fees excluding VAT (`fees`, including `vbMonth` — the monthly VB fee, take it from your
+invoice) and VAT (`vat`). Defaults come from the ZSE (supply, from 1 Jan 2026) and ZSE Distribúcia
+(from 1 Jul 2026) price lists; update them when the price lists change.

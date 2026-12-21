@@ -3,8 +3,25 @@
     from: '2026-07-01',                          // inclusive
     to: new Date().toISOString().slice(0, 10),   // today (last day may be partial)
     eic: null,                     // pin an OM by EIC; null = auto (prefer SUPPLY)
-    profileRole: 'PS_MINUS',                     // Činná dodávka (export to grid)
-    prices: { P1: 0.08211, P2: 0.04760, P3: 0.08092, P4: 0.04879 },
+    exportRole: 'PS_MINUS',                      // Činná dodávka (export to grid) -> kredit
+    importRole: 'PS_PLUS',                       // Činná odber (import from grid) -> čerpanie
+    prices: { P1: 0.08211, P2: 0.04760, P3: 0.08092, P4: 0.04879 },  // €/kWh za dodávku podľa pásma
+    buyPrice: 0.1467,              // €/kWh odberu: DD2 silová elektrina s DPH (0.1233 bez DPH), cenník ZSE od 1.1.2026
+
+    // Poplatky, ktoré sa z virtuálnej batérie NEodrátavajú — platia sa vždy. Ceny bez DPH.
+    vat: 0.19,
+    breakerA: 25,                  // hlavný istič (A)
+    phases: 3,                     // 3-fázový istič: €/A × 3 × A
+    fees: {
+      perAMonth: 0.1254,           // D3 Aktiv, pevná zložka €/A/mes. (OM s výrobou má D3 Aktiv), cenník ZSD od 1.7.2026
+      perOMMonth: 1.50,            // mesačná platba za dodávku DD2 (ZSE)
+      vbMonth: 0,                  // mesačný poplatok za Virtuálnu batériu Flexi — doplň z faktúry
+      distKwh: 0.003962,           // D3 Aktiv, variabilná zložka za distribúciu
+      lossKwh: 0.007468,           // straty pri distribúcii (domácnosti)
+      tpsKwh: 0.0141,              // tarifa za prevádzkovanie systému (OKTE) 2026
+      tssKwh: 0.0110,              // tarifa za systémové služby (SEPS) 2026
+      njfKwh: 0.0033,              // odvod do Národného jadrového fondu
+    },
   };
   const easter = (y) => {
     const a=y%19,b=(y/100)|0,c=y%100,d=(b/4)|0,e=b%4,f=((b+8)/25)|0,g=((b-f+1)/3)|0,
@@ -65,10 +82,10 @@
   cands.sort((a, b) => (b.type === 'SUPPLY') - (a.type === 'SUPPLY'));
   if (!cands.length) { console.error('Žiadne OM nevyhovuje filtru.', CONFIG.eic); return; }
 
-  const call = async (dpId, from, to) => {
+  const call = async (dpId, profileRole, from, to) => {
     const r = await fetch('/portal/api/interval-data/getProfileData', {
       method: 'POST', headers: hdrs,
-      body: JSON.stringify({ filter: { deliveryPointId: dpId, from, to, profileRole: CONFIG.profileRole, loadProfileRoles: true }, businessPartnerId, businessRoleId, source }),
+      body: JSON.stringify({ filter: { deliveryPointId: dpId, from, to, profileRole, loadProfileRoles: true }, businessPartnerId, businessRoleId, source }),
     });
     if (r.status !== 200) throw new Error('HTTP ' + r.status);
     return r.json();
@@ -83,54 +100,130 @@
     cur = new Date(ce); cur.setDate(cur.getDate() + 1);
   }
 
-  let dp = null, days = new Map();
+  let dp = null;
   for (const cand of cands) {
     try {
-      const probe = await call(cand.deliveryPointId, chunks[0][0], chunks[0][1]);
+      const probe = await call(cand.deliveryPointId, CONFIG.exportRole, chunks[0][0], chunks[0][1]);
       if (probe?.data?.intervalDataProvided && probe?.data?.profileData?.dailyIntervalData?.length) {
         dp = cand;
-        for (const d of probe.data.profileData.dailyIntervalData) days.set(d.date, d);
         console.log(`✔ OM ${cand.eic} (DP ${cand.deliveryPointId}, ${cand.type}), rola ${probe.data.profileData.profileRole}, jednotka ${probe.data.profileData.measuredValueUnit}`);
         break;
       }
-      console.log(`– DP ${cand.deliveryPointId} (${cand.eic}): žiadne dáta pre ${CONFIG.profileRole}…`);
+      console.log(`– DP ${cand.deliveryPointId} (${cand.eic}): žiadne dáta pre ${CONFIG.exportRole}…`);
     } catch (e) { console.warn(`DP ${cand.deliveryPointId}:`, e.message); }
   }
-  if (!dp) { console.error(`Žiadne OM nevrátilo ${CONFIG.profileRole} dáta.`); return; }
+  if (!dp) { console.error(`Žiadne OM nevrátilo ${CONFIG.exportRole} dáta.`); return; }
 
-  for (const [f, t] of chunks.slice(1)) {
-    const j = await call(dp.deliveryPointId, f, t);
-    for (const d of (j?.data?.profileData?.dailyIntervalData || [])) days.set(d.date, d);
-  }
+  // Downloads one profile role over the whole period: Map date -> dailyIntervalData entry.
+  const fetchRole = async (role) => {
+    const days = new Map();
+    let first = null;
+    for (const [f, t] of chunks) {
+      const j = await call(dp.deliveryPointId, role, f, t);
+      first ??= j?.data;
+      for (const d of (j?.data?.profileData?.dailyIntervalData || [])) days.set(d.date, d);
+    }
+    if (!days.size) {
+      // The portal returns the roles this OM offers (loadProfileRoles) — show them so a wrong name is easy to fix.
+      const roles = Object.entries(first || {}).filter(([k]) => /role/i.test(k) && k !== 'profileData');
+      console.warn(`Rola ${role} nevrátila žiadne dáta. Dostupné roly podľa portálu:`, roles.length ? Object.fromEntries(roles) : first);
+    }
+    return days;
+  };
+  const expDays = await fetchRole(CONFIG.exportRole);
+  const impDays = await fetchRole(CONFIG.importRole);
 
   const agg = { P1:{kwh:0,eur:0}, P2:{kwh:0,eur:0}, P3:{kwh:0,eur:0}, P4:{kwh:0,eur:0} };
-  const perDay = [], perMonth = {};
+  const perDay = new Map(), perMonth = {};
+  const row = (date) => perDay.get(date) ?? perDay.set(date, { date, exp_kWh: 0, kredit_EUR: 0, imp_kWh: 0, odber_EUR: 0, portal_exp_kWh: null, portal_imp_kWh: null }).get(date);
+  const mon = (date) => (perMonth[date.slice(0, 7)] ??= { exp_kWh: 0, kredit_EUR: 0, imp_kWh: 0, odber_EUR: 0 });
   let missing = 0;
-  for (const date of [...days.keys()].sort()) {
-    const day = days.get(date);
-    let dayKwh = 0, dayEur = 0;
+  for (const [date, day] of expDays) {
+    const r = row(date), m = mon(date);
     for (const v of (day.values || [])) {
       if (typeof v.measuredValue !== 'number') { missing++; continue; }
       const kwh = v.measuredValue / 4;
       const band = bandOf(v.dateMeasuredAt || date, +String(v.measuredAt).slice(0, 2));
-      agg[band].kwh += kwh; agg[band].eur += kwh * CONFIG.prices[band];
-      dayKwh += kwh; dayEur += kwh * CONFIG.prices[band];
+      const eur = kwh * CONFIG.prices[band];
+      agg[band].kwh += kwh; agg[band].eur += eur;
+      r.exp_kWh += kwh; r.kredit_EUR += eur; m.exp_kWh += kwh; m.kredit_EUR += eur;
     }
-    const mk = date.slice(0, 7);
-    (perMonth[mk] ??= { kWh: 0, EUR: 0 });
-    perMonth[mk].kWh += dayKwh; perMonth[mk].EUR += dayEur;
-    perDay.push({ date, kWh: +dayKwh.toFixed(2), EUR: +dayEur.toFixed(3), portal_kWh: day.consumption ?? null });
+    r.portal_exp_kWh = day.consumption ?? null;
+  }
+  for (const [date, day] of impDays) {
+    const r = row(date), m = mon(date);
+    for (const v of (day.values || [])) {
+      if (typeof v.measuredValue !== 'number') { missing++; continue; }
+      const kwh = v.measuredValue / 4;   // DD2 is single-rate: one price for every slot
+      r.imp_kWh += kwh; r.odber_EUR += kwh * CONFIG.buyPrice;
+      m.imp_kWh += kwh; m.odber_EUR += kwh * CONFIG.buyPrice;
+    }
+    r.portal_imp_kWh = day.consumption ?? null;
   }
 
   const f2 = (x) => +x.toFixed(2);
   const names = { P1:'Pásmo 1 (00–10 prac.deň)', P2:'Pásmo 2 (10–18 prac.deň)', P3:'Pásmo 3 (18–24 prac.deň)', P4:'Pásmo 4 (víkend/sviatok)' };
-  const totalKwh = Object.values(agg).reduce((s, a) => s + a.kwh, 0);
-  const totalEur = Object.values(agg).reduce((s, a) => s + a.eur, 0);
-  console.log(`\n%c=== PV EXPORT ${CONFIG.from} → ${CONFIG.to}  (OM ${dp.eic}) ===`, 'font-weight:bold');
+  const sum = (o, k) => Object.values(o).reduce((s, a) => s + a[k], 0);
+  const expKwh = sum(agg, 'kwh'), credit = sum(agg, 'eur');
+  const impKwh = sum(perMonth, 'imp_kWh'), cost = sum(perMonth, 'odber_EUR');
+
+  // Fees the battery credit does not cover. Monthly ones are prorated by the days of the month
+  // that fall inside from..to, so a partial first/last month is not charged in full.
+  const F = CONFIG.fees, vatK = 1 + CONFIG.vat;
+  const fixedPerMonth = (F.perAMonth * CONFIG.breakerA * (CONFIG.phases === 3 ? 3 : 1) + F.perOMMonth + F.vbMonth) * vatK;
+  const gridPerKwh = (F.distKwh + F.lossKwh + F.tpsKwh + F.tssKwh + F.njfKwh) * vatK;
+  const monthShare = (mk) => {
+    const [y, m] = mk.split('-').map(Number), dim = new Date(y, m, 0).getDate();
+    const a = CONFIG.from.slice(0, 7) === mk ? +CONFIG.from.slice(8) : 1;
+    const b = CONFIG.to.slice(0, 7) === mk ? +CONFIG.to.slice(8) : dim;
+    return (b - a + 1) / dim;
+  };
+  for (const [mk, v] of Object.entries(perMonth)) {
+    v.fix_EUR = fixedPerMonth * monthShare(mk);
+    v.siet_EUR = v.imp_kWh * gridPerKwh;
+  }
+  const fixed = sum(perMonth, 'fix_EUR'), grid = sum(perMonth, 'siet_EUR');
+
+  console.log(`\n%c=== DODÁVKA (kredit) ${CONFIG.from} → ${CONFIG.to}  (OM ${dp.eic}) ===`, 'font-weight:bold');
   console.table(Object.fromEntries(Object.entries(agg).map(([b, a]) => [names[b], { kWh: f2(a.kwh), 'EUR/kWh': CONFIG.prices[b], EUR: f2(a.eur) }])));
-  console.table(Object.fromEntries(Object.entries(perMonth).map(([m, v]) => [m, { kWh: f2(v.kWh), EUR: f2(v.EUR) }])));
-  console.table(perDay);
+
+  // Annual settlement: credit and consumption are netted over the whole period, so month order
+  // does not matter for the final figure. The running balance is only informative.
+  console.log(`\n%c=== PO MESIACOCH (odber oceňovaný ${CONFIG.buyPrice} €/kWh) ===`, 'font-weight:bold');
+  let run = 0;
+  console.table(Object.fromEntries(Object.keys(perMonth).sort().map((k) => {
+    const v = perMonth[k];
+    run += v.kredit_EUR - v.odber_EUR;
+    return [k, { 'dodávka kWh': f2(v.exp_kWh), 'kredit €': f2(v.kredit_EUR), 'odber kWh': f2(v.imp_kWh), 'odber €': f2(v.odber_EUR), 'priebežne €': f2(run),
+      'mesačné platby €': f2(v.fix_EUR), 'sieťové za kWh €': f2(v.siet_EUR) }];
+  })));
+  console.table([...perDay.values()].sort((a, b) => a.date.localeCompare(b.date)).map((r) => ({
+    ...r, exp_kWh: f2(r.exp_kWh), kredit_EUR: +r.kredit_EUR.toFixed(3), imp_kWh: f2(r.imp_kWh), odber_EUR: +r.odber_EUR.toFixed(3),
+  })));
   if (missing) console.warn(`${missing} 15-min slotov nemalo hodnotu — posledný deň býva neúplný.`);
-  console.log(`%cSPOLU: ${f2(totalKwh)} kWh  =>  ${f2(totalEur)} €`, 'font-size:16px;font-weight:bold;color:#0a0');
-  return { om: dp.eic, totalKwh: f2(totalKwh), totalEur: f2(totalEur), perMonth, bands: agg };
+
+  const spent = Math.min(credit, cost);
+  console.log(`%cKREDIT (dodávka):  ${f2(expKwh)} kWh  =>  ${f2(credit)} €`, 'font-size:14px;font-weight:bold;color:#0a0');
+  console.log(`%cODBER zo siete:    ${f2(impKwh)} kWh  =>  ${f2(cost)} €`, 'font-size:14px;font-weight:bold;color:#a60');
+  console.log(`%cMINUTÉ Z BATÉRIE:  ${f2(spent)} €`, 'font-size:16px;font-weight:bold');
+  if (credit >= cost) console.log(`%cZOSTATOK KREDITU:  ${f2(credit - spent)} €`, 'font-size:14px;color:#0a0');
+  else console.log(`%cODBER NAD KREDIT (doplatok za silovú elektrinu): ${f2(cost - spent)} €`, 'font-size:14px;color:#c00');
+
+  // What actually has to be paid, s DPH: the battery covers only the supply price of the energy.
+  const topUp = Math.max(0, cost - credit);
+  const bill = fixed + grid + topUp;
+  console.log(`\n%c=== NA ZAPLATENIE (s DPH ${CONFIG.vat * 100} %) ===`, 'font-weight:bold');
+  console.table({
+    [`Mesačné platby (istič ${CONFIG.phases}×${CONFIG.breakerA} A, dodávka, VB)`]: { '€': f2(fixed) },
+    [`Sieťové poplatky za odber (${gridPerKwh.toFixed(5)} €/kWh × ${f2(impKwh)} kWh)`]: { '€': f2(grid) },
+    'Silová elektrina nad kredit': { '€': f2(topUp) },
+    'SPOLU': { '€': f2(bill) },
+  });
+  console.log(`%cSPOLU ZAPLATIŤ: ${f2(bill)} €`, 'font-size:16px;font-weight:bold;color:#c00');
+  if (!F.vbMonth) console.warn('Mesačný poplatok za Virtuálnu batériu (CONFIG.fees.vbMonth) je 0 — doplň ho z faktúry.');
+  return {
+    om: dp.eic, exportKwh: f2(expKwh), creditEur: f2(credit), importKwh: f2(impKwh), importEur: f2(cost),
+    spentEur: f2(spent), balanceEur: f2(credit - cost), fixedEur: f2(fixed), gridFeesEur: f2(grid), billEur: f2(bill),
+    perMonth, bands: agg,
+  };
 })();
