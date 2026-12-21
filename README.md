@@ -28,7 +28,7 @@ batérie** (odber zo siete) a **poplatkov, ktoré treba zaplatiť** z portálu *
 
 Nastavenie hore v `CONFIG`: dátum od (`from` — začiatok fakturačného roka), OM (`eic`, `null` =
 automaticky), ceny dodávky (`prices`), cena odberu (`buyPrice`), istič (`breakerA`, `phases`),
-poplatky bez DPH (`fees`, vrátane `vbMonth` — mesačný poplatok za VB, doplň z faktúry) a DPH (`vat`).
+poplatky bez DPH (`fees`, vrátane `vbMonth` — mesačný poplatok za VB, 3 € s DPH) a DPH (`vat`).
 Predvolené ceny sú z cenníkov ZSE (dodávka, od 1. 1. 2026) a ZSE Distribúcia (od 1. 7. 2026);
 pri zmene cenníka ich treba prepísať.
 
@@ -62,6 +62,6 @@ What it does:
 
 Config at the top (`CONFIG`): start date (`from` — start of the billing year), meter (`eic`,
 `null` = auto), export prices (`prices`), import price (`buyPrice`), main breaker (`breakerA`,
-`phases`), fees excluding VAT (`fees`, including `vbMonth` — the monthly VB fee, take it from your
+`phases`), fees excluding VAT (`fees`, including `vbMonth` — the monthly VB fee, 3 € incl. VAT; check your
 invoice) and VAT (`vat`). Defaults come from the ZSE (supply, from 1 Jan 2026) and ZSE Distribúcia
 (from 1 Jul 2026) price lists; update them when the price lists change.

@@ -15,7 +15,7 @@
     fees: {
       perAMonth: 0.1254,           // D3 Aktiv, pevná zložka €/A/mes. (OM s výrobou má D3 Aktiv), cenník ZSD od 1.7.2026
       perOMMonth: 1.50,            // mesačná platba za dodávku DD2 (ZSE)
-      vbMonth: 0,                  // mesačný poplatok za Virtuálnu batériu Flexi — doplň z faktúry
+      vbMonth: 3 / 1.19,           // mesačný poplatok za Virtuálnu batériu Flexi: 3 € s DPH
       distKwh: 0.003962,           // D3 Aktiv, variabilná zložka za distribúciu
       lossKwh: 0.007468,           // straty pri distribúcii (domácnosti)
       tpsKwh: 0.0141,              // tarifa za prevádzkovanie systému (OKTE) 2026
