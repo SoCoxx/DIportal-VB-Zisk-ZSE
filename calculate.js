@@ -104,7 +104,7 @@
   const hasValues = (data) => (data?.profileData?.dailyIntervalData || [])
     .some((d) => (d.values || []).some((v) => typeof v.measuredValue === 'number'));
   const pickDp = async (role, pinEic, prefer) => {
-    const list = pinEic ? cands.filter(d => d.eic === pinEic || d.relatedEic === pinEic) : [...cands];
+    const list = pinEic ? cands.filter(d => d.eic === pinEic) : [...cands];
     list.sort((a, b) => prefer(b) - prefer(a));
     for (const cand of list) {
       try {
@@ -122,8 +122,8 @@
   };
   const expDp = await pickDp(CONFIG.exportRole, CONFIG.eic, (d) => d.type === 'SUPPLY');
   if (!expDp) { console.error(`Žiadne OM nevrátilo ${CONFIG.exportRole} dáta.`); return; }
-  // Import: try the other OMs first — the production OM usually has no import of its own.
-  const impDp = await pickDp(CONFIG.importRole, CONFIG.importEic, (d) => d !== expDp);
+  // Import: a CONSUMPTION OM (OMS) first, then any OM other than the export one.
+  const impDp = await pickDp(CONFIG.importRole, CONFIG.importEic, (d) => 2 * (d.type === 'CONSUMPTION') + (d !== expDp));
   if (!impDp) console.warn(`Žiadne OM nevrátilo ${CONFIG.importRole} dáta — odber sa ráta ako 0. Nastav CONFIG.importRole/importEic.`);
 
   // Downloads one profile role over the whole period: Map date -> dailyIntervalData entry.
